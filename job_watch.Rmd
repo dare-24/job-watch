@@ -1,0 +1,96 @@
+---
+title: "Job Watch"
+output: html_document
+params:
+  companies: "config/companies.csv"
+  review_since: !r Sys.Date() - 30
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+
+# Windows sometimes needs this for TLS; harmless elsewhere.
+if (.Platform$OS.type == "windows") Sys.setenv(CURL_SSL_BACKEND = "openssl")
+
+library(dplyr)
+library(stringr)
+
+for (f in list.files("R", pattern = "\\.R$", full.names = TRUE)) source(f)
+
+# Your private tier rules if you have them, otherwise the example set
+source(if (file.exists("config/tiers.R")) "config/tiers.R" else "config/tiers_example.R")
+
+# Your private company list if you have it, otherwise the example list
+companies_file <- if (file.exists(params$companies)) params$companies else "config/companies_example.csv"
+targets <- readr::read_csv(companies_file, show_col_types = FALSE)
+```
+
+# Run
+
+```{r run}
+out <- run_all(targets)
+```
+
+## Did every site load?
+
+Rows with `fetch_errored` or `empty_result` need a look: the URL may have
+moved, or the site may need its own fetcher.
+
+```{r health}
+out$summaries |>
+  select(company, platform, n_current, n_new, n_removed, page_changed, fetch_errored, empty_result) |>
+  arrange(desc(fetch_errored), desc(empty_result), desc(n_new)) |>
+  print(n = Inf)
+```
+
+# New since last run
+
+```{r new-jobs}
+new_jobs <- out$new |>
+  add_tier() |>
+  filter(tier != "Ignore") |>
+  mutate(category = coalesce(category, "Uncategorized")) |>
+  arrange(category, company, tier, title)
+
+if (nrow(new_jobs) == 0) {
+  cat("No new non-excluded jobs today.\n")
+} else {
+  for (catg in unique(new_jobs$category)) {
+    cat("\n========================\nCATEGORY:", catg, "\n")
+    slice_cat <- filter(new_jobs, category == catg)
+    for (co in unique(slice_cat$company)) {
+      cat("\n---", co, "---\n")
+      print(slice_cat |> filter(company == co) |> select(tier, title, href), n = Inf)
+    }
+  }
+}
+```
+
+# Everything currently posted
+
+```{r all-jobs}
+jobs <- out$current |>
+  distinct(company, title, .keep_all = TRUE) |>   # collapses the same role posted in several locations
+  add_tier() |>
+  mutate(days_visible = as.integer(Sys.Date() - date_first_seen))
+
+jobs |> count(category, company, sort = TRUE) |> print(n = Inf)
+jobs |> filter(tier != "Ignore") |> count(tier, sort = TRUE)
+```
+
+## To review
+
+```{r review}
+jobs_view <- jobs |>
+  filter(tier != "Ignore", date_first_seen >= params$review_since) |>
+  select(company, tier, title, href, days_visible, date_first_seen) |>
+  arrange(tier, days_visible, company)
+
+# Titles no rule caught: good candidates for new regex rules
+for_review <- jobs |>
+  filter(tier == "For Review") |>
+  select(company, title, href, days_visible, date_first_seen) |>
+  arrange(title)
+
+jobs_view
+```

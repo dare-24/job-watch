@@ -1,0 +1,13 @@
+# Your private setup
+config/companies.csv
+config/tiers.R
+
+# Run history
+state/
+jobwatch_state_*/
+
+# R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
+*.html
